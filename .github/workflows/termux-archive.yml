@@ -6,7 +6,22 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: 'Package names, space separated (blank = packages with a version change in the last 2 days)'
+        description: 'Package names, space separated (blank = detect by date range below)'
+        required: false
+      range:
+        description: 'Which days to check for version changes (UTC)'
+        type: choice
+        options:
+          - today
+          - yesterday
+          - last2days
+          - custom
+        default: today
+      start_date:
+        description: 'Custom only: start date (YYYY-MM-DD)'
+        required: false
+      end_date:
+        description: 'Custom only: end date, inclusive (blank = same as start)'
         required: false
       arch:
         description: 'Architecture'
@@ -36,13 +51,45 @@ jobs:
         id: select
         env:
           PKGS: ${{ inputs.packages }}
+          RANGE: ${{ inputs.range || 'last2days' }}
+          START: ${{ inputs.start_date }}
+          END: ${{ inputs.end_date }}
         run: |
           if [ -z "$PKGS" ]; then
-            git clone --filter=blob:none --no-checkout --shallow-since="4 days ago" \
+            case "$RANGE" in
+              today)
+                SINCE=$(date -u +%F)
+                UNTIL=$(date -u -d 'tomorrow' +%F)
+                ;;
+              yesterday)
+                SINCE=$(date -u -d 'yesterday' +%F)
+                UNTIL=$(date -u +%F)
+                ;;
+              last2days)
+                SINCE=$(date -u -d '2 days ago' +%F)
+                UNTIL=$(date -u -d 'tomorrow' +%F)
+                ;;
+              custom)
+                if [ -z "$START" ]; then
+                  echo "start_date is required for custom" >&2
+                  exit 1
+                fi
+                SINCE=$(date -u -d "$START" +%F)
+                UNTIL=$(date -u -d "${END:-$START} + 1 day" +%F)
+                ;;
+            esac
+
+            git clone --filter=blob:none --no-checkout \
+              --shallow-since="$(date -u -d "$SINCE - 1 day" +%F)" \
               https://github.com/termux/termux-packages repo
-            PKGS=$(git -C repo log origin/master --since="2 days ago" --name-only \
-              -G'^TERMUX_PKG_VERSION=' --pretty=format: -- 'packages/*/build.sh' \
+            cd repo
+            PKGS=$(git log origin/master \
+              --since="$SINCE 00:00:00 +0000" --until="$UNTIL 00:00:00 +0000" \
+              --name-only -G'^TERMUX_PKG_VERSION=' --pretty=format: \
+              -- 'packages/*/build.sh' \
               | grep '^packages/' | cut -d/ -f2 | sort -u | tr '\n' ' ')
+            cd ..
+            echo "Range: $SINCE to $UNTIL (UTC, end exclusive)"
           fi
           echo "Packages: $PKGS"
           echo "list=$PKGS" >> "$GITHUB_OUTPUT"
