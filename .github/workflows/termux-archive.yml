@@ -80,15 +80,20 @@ jobs:
             esac
 
             git clone --filter=blob:none --no-checkout \
-              --shallow-since="$(date -u -d "$SINCE - 1 day" +%F)" \
+              --shallow-since="$(date -u -d "$SINCE - 3 days" +%F)" \
               https://github.com/termux/termux-packages repo
             cd repo
             PKGS=$(git log origin/master \
               --since="$SINCE 00:00:00 +0000" --until="$UNTIL 00:00:00 +0000" \
-              --name-only -G'^TERMUX_PKG_VERSION=' --pretty=format: \
+              --min-parents=1 --name-only -G'^TERMUX_PKG_VERSION=' --pretty=format: \
               -- 'packages/*/build.sh' \
               | grep '^packages/' | cut -d/ -f2 | sort -u | tr '\n' ' ')
             cd ..
+            COUNT=$(echo $PKGS | wc -w)
+            if [ "$COUNT" -gt 150 ]; then
+              echo "Too many packages ($COUNT), refusing to continue" >&2
+              exit 1
+            fi
             echo "Range: $SINCE to $UNTIL (UTC, end exclusive)"
           fi
           echo "Packages: $PKGS"
