@@ -1,0 +1,70 @@
+name: Archive termux packages
+
+on:
+  schedule:
+    - cron: '55 23 * * *'
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: 'Package names, space separated (blank = packages with a version change in the last 2 days)'
+        required: false
+      arch:
+        description: 'Architecture'
+        type: choice
+        options:
+          - aarch64
+          - arm
+          - i686
+          - x86_64
+        default: aarch64
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    env:
+      ARCH: ${{ inputs.arch || 'aarch64' }}
+      SF_USER: ${{ secrets.SF_USER }}
+      SF_PROJECT: ${{ secrets.SF_PROJECT }}
+      SF_SSH_KEY: ${{ secrets.SF_SSH_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select packages
+        id: select
+        env:
+          PKGS: ${{ inputs.packages }}
+        run: |
+          if [ -z "$PKGS" ]; then
+            git clone --filter=blob:none --no-checkout --shallow-since="4 days ago" \
+              https://github.com/termux/termux-packages repo
+            PKGS=$(git -C repo log origin/master --since="2 days ago" --name-only \
+              -G'^TERMUX_PKG_VERSION=' --pretty=format: -- 'packages/*/build.sh' \
+              | grep '^packages/' | cut -d/ -f2 | sort -u | tr '\n' ' ')
+          fi
+          echo "Packages: $PKGS"
+          echo "list=$PKGS" >> "$GITHUB_OUTPUT"
+
+      - name: Download debs and dependency zips
+        env:
+          LIST: ${{ steps.select.outputs.list }}
+        run: |
+          mkdir -p archive
+          python3 termux_archive.py "$ARCH" $LIST
+
+      - name: Upload to SourceForge
+        if: env.SF_USER != '' && env.SF_PROJECT != '' && env.SF_SSH_KEY != ''
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SF_SSH_KEY" > ~/.ssh/sf_key
+          chmod 600 ~/.ssh/sf_key
+          ssh-keyscan frs.sourceforge.net >> ~/.ssh/known_hosts
+          rsync -rt --ignore-existing -e "ssh -i ~/.ssh/sf_key" archive/ \
+            "$SF_USER@frs.sourceforge.net:/home/frs/project/$SF_PROJECT/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive
+          path: archive
