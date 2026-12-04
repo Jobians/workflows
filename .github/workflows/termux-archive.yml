@@ -107,6 +107,7 @@ jobs:
           python3 termux_archive.py "$ARCH" $LIST
 
       - name: Release to GitHub
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
