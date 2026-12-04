@@ -2,8 +2,23 @@ name: Watch termux build.sh versions
 
 on:
   schedule:
-    - cron: '0 8 * * *'
+    - cron: '55 23 * * *'
   workflow_dispatch:
+    inputs:
+      range:
+        description: 'Which day to check (UTC)'
+        type: choice
+        options:
+          - today
+          - yesterday
+          - custom
+        default: today
+      start_date:
+        description: 'Custom only: start date (YYYY-MM-DD)'
+        required: false
+      end_date:
+        description: 'Custom only: end date, inclusive (blank = same as start)'
+        required: false
 
 permissions:
   contents: read
@@ -13,15 +28,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Find TERMUX_PKG_VERSION changes
+        env:
+          RANGE: ${{ inputs.range || 'today' }}
+          START: ${{ inputs.start_date }}
+          END: ${{ inputs.end_date }}
         run: |
-          git clone --filter=blob:none --no-checkout --shallow-since="2 days ago" \
+          case "$RANGE" in
+            today)
+              SINCE=$(date -u +%F)
+              UNTIL=$(date -u -d 'tomorrow' +%F)
+              ;;
+            yesterday)
+              SINCE=$(date -u -d 'yesterday' +%F)
+              UNTIL=$(date -u +%F)
+              ;;
+            custom)
+              if [ -z "$START" ]; then
+                echo "start_date is required for custom" >&2
+                exit 1
+              fi
+              SINCE=$(date -u -d "$START" +%F)
+              UNTIL=$(date -u -d "${END:-$START} + 1 day" +%F)
+              ;;
+          esac
+
+          git clone --filter=blob:none --no-checkout \
+            --shallow-since="$(date -u -d "$SINCE - 1 day" +%F)" \
             https://github.com/termux/termux-packages repo
           cd repo
-          git log origin/master --since="24 hours ago" --name-only \
-            -G'^TERMUX_PKG_VERSION=' \
+          git log origin/master \
+            --since="$SINCE 00:00:00 +0000" --until="$UNTIL 00:00:00 +0000" \
+            --name-only -G'^TERMUX_PKG_VERSION=' \
             --pretty=format:"%n%h %s" -- 'packages/*/build.sh' > ../changes.txt
+
+          echo "Range: $SINCE to $UNTIL (UTC, end exclusive)"
           cat ../changes.txt
           {
+            echo "Range: $SINCE to $UNTIL (UTC, end exclusive)"
             echo '```'
             cat ../changes.txt
             echo '```'
