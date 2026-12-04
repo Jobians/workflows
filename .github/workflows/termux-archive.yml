@@ -19,7 +19,7 @@ on:
         default: aarch64
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   archive:
@@ -53,6 +53,23 @@ jobs:
         run: |
           mkdir -p archive
           python3 termux_archive.py "$ARCH" $LIST
+
+      - name: Release to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for dir in archive/*/*/; do
+            [ -d "$dir" ] || continue
+            ver=$(basename "$dir")
+            pkg=$(basename "$(dirname "$dir")")
+            tag=$(echo "$pkg-$ver-$ARCH" | tr '~' '-')
+            if gh release view "$tag" > /dev/null 2>&1; then
+              continue
+            fi
+            gh release create "$tag" "$dir"* \
+              --title "$pkg $ver ($ARCH)" \
+              --notes "Package and current dependencies from packages.termux.dev"
+          done
 
       - name: Upload to SourceForge
         if: env.SF_USER != '' && env.SF_PROJECT != '' && env.SF_SSH_KEY != ''
