@@ -32,6 +32,10 @@ on:
           - i686
           - x86_64
         default: aarch64
+      release:
+        description: 'Create GitHub releases'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -116,7 +120,7 @@ jobs:
           done
 
       - name: Release to GitHub
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
