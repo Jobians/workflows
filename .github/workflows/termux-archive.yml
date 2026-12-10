@@ -106,6 +106,15 @@ jobs:
           mkdir -p archive
           python3 termux_archive.py "$ARCH" $LIST
 
+      # Debian epochs (e.g. 1:11.7.2) put a ':' in .deb filenames. That is
+      # rejected by upload-artifact (NTFS rules) and by SourceForge, so
+      # replace it with '-' (matching the existing directory naming).
+      - name: Replace colons in filenames
+        run: |
+          find archive -depth -name '*:*' | while read -r f; do
+            mv "$f" "$(dirname "$f")/$(basename "$f" | tr ':' '-')"
+          done
+
       - name: Release to GitHub
         if: github.event_name == 'workflow_dispatch'
         env:
