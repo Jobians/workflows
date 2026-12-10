@@ -44,9 +44,22 @@ jobs:
         working-directory: myapp/android
         run: ./gradlew assembleRelease --no-daemon
 
+      - name: Sign APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          keytool -genkeypair -keystore my.keystore \
+            -storepass android -keypass android -alias key \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android,O=Android,C=US"
+          APK=$(find myapp/android -name "app-release-unsigned.apk" | head -1)
+          $BT/zipalign -p -f 4 "$APK" aligned.apk
+          $BT/apksigner sign --ks my.keystore \
+            --ks-pass pass:android --key-pass pass:android \
+            --out app-release.apk aligned.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: app-release-apk
-          path: myapp/android/**/build/outputs/apk/**/*.apk
+          path: app-release.apk
           if-no-files-found: error
