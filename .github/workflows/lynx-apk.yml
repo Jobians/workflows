@@ -29,6 +29,7 @@ jobs:
         working-directory: myapp
         run: |
           rm -rf node_modules package-lock.json
+          printf "ignoredBuiltDependencies:\n  - core-js\n" >> pnpm-workspace.yaml
           pnpm install
 
       - name: Build Lynx bundles and copy into Android
