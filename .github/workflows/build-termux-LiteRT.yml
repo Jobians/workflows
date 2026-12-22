@@ -1,0 +1,90 @@
+name: Build LiteRT-LM (Termux-compatible, aarch64 bionic, GPU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Upstream release tag"
+        required: true
+        default: "v0.18.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      # LFS is needed for the prebuilt .so files
+      - uses: actions/checkout@v4
+        with:
+          repository: google-ai-edge/LiteRT-LM
+          ref: refs/tags/${{ inputs.tag }}
+          lfs: true
+
+      - name: Setup Android NDK r28b
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28b
+          link-to-sdk: false
+
+      - uses: bazel-contrib/setup-bazel@0.14.0
+        with:
+          bazelisk-cache: true
+          disk-cache: true
+          repository-cache: true
+
+      - name: Build
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: bazel build -c opt --config=android_arm64 --define=litert_runtime_link_mode=static --linkopt='-Wl,-rpath,$ORIGIN' //runtime/engine:litert_lm_main
+
+      - name: Prepare files
+        env:
+          LLVM_BIN: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin
+        run: |
+          mkdir main gpu dist
+
+          cp bazel-bin/runtime/engine/litert_lm_main main/
+          chmod u+w main/litert_lm_main
+          "$LLVM_BIN/llvm-strip" main/litert_lm_main
+          file main/litert_lm_main
+          "$LLVM_BIN/llvm-readelf" -d main/litert_lm_main | grep -E "NEEDED|RUNPATH|RPATH"
+          # without this rpath the binary can't find libs next to it
+          "$LLVM_BIN/llvm-readelf" -d main/litert_lm_main | grep -F '$ORIGIN'
+
+          # only exists before v0.21.0
+          lib=prebuilt/android_arm64/libGemmaModelConstraintProvider.so
+          if [ -f "$lib" ]; then cp "$lib" main/; fi
+          tar -czf "dist/litert_lm_main-$TAG-android-arm64.tar.gz" -C main .
+
+          # webgpu_dawn not needed, OpenCL works without it
+          for f in prebuilt/android_arm64/*.so; do
+            case "$(basename "$f")" in
+              libGemmaModelConstraintProvider.so|libwebgpu_dawn.so) ;;
+              *) cp "$f" gpu/ ;;
+            esac
+          done
+          tar -czf "dist/litert_lm_gpu-$TAG-android-arm64.tar.gz" -C gpu .
+
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: litert_lm_main_termux
+          path: dist/
+          if-no-files-found: error
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: LiteRT-LM ${{ inputs.tag }}
+          body: "Two archives for Termux (aarch64, bionic), built with NDK r28b. Extract into one folder. main = binary (plus the constraint library before v0.21.0), gpu = optional OpenCL GPU libraries."
+          files: dist/*
+          fail_on_unmatched_files: true
