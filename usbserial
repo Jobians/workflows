@@ -1,0 +1,112 @@
+#!/data/data/com.termux/files/usr/bin/python
+"""usbserial [-d /dev/bus/usb/BBB/DDD] COMMAND [ARGS...]
+
+Runs COMMAND with your USB serial adapter available as /dev/ttyUSB0.
+"""
+import json, os, signal, socket, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+BRIDGE = os.path.join(HERE, "bridge.py")
+PROOT = os.path.join(HERE, "usbserial-proot")
+PORT_FILE = os.path.join(HERE, "port")
+LOG = os.path.join(HERE, "bridge.log")
+
+
+def die(msg):
+    sys.exit("usbserial: " + msg)
+
+
+def find_device():
+    try:
+        out = subprocess.run(["termux-usb", "-l"], capture_output=True,
+                             text=True, timeout=15).stdout
+        devices = json.loads(out)
+    except FileNotFoundError:
+        die("run: pkg install termux-api")
+    except (subprocess.TimeoutExpired, ValueError):
+        die("cannot list USB devices (is the Termux:API app installed?)")
+    if not devices:
+        die("no USB device found (check the cable and OTG adapter)")
+    if len(devices) > 1:
+        die("several devices, choose one with -d:\n" + "\n".join(devices))
+    return devices[0]
+
+
+def check_socket_free():
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", 2218))
+        except OSError:
+            die("port 2218 is busy (stop the old bridge or mock first)")
+
+
+def wait_for_port(bridge):
+    end = time.time() + 60          # time to tap "Allow"
+    while time.time() < end:
+        try:
+            with open(PORT_FILE) as f:
+                port = f.read().strip()
+            if port.startswith("/dev/"):
+                return port
+        except FileNotFoundError:
+            pass
+        if bridge.poll() is not None:
+            break
+        time.sleep(0.1)
+    with open(LOG) as f:
+        die("bridge did not start:\n" + f.read())
+
+
+def main():
+    args = sys.argv[1:]
+    device = None
+    if len(args) >= 2 and args[0] == "-d":
+        device, args = args[1], args[2:]
+    if not args or args[0] in ("-h", "--help"):
+        sys.exit(__doc__)
+    for path in (BRIDGE, PROOT):
+        if not os.path.exists(path):
+            die("missing " + path)
+    os.chmod(BRIDGE, 0o755)
+    device = device or find_device()
+    check_socket_free()
+    if os.path.exists(PORT_FILE):
+        os.remove(PORT_FILE)
+
+    def stop(signum, frame):
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+
+    with open(LOG, "w") as log:
+        bridge = subprocess.Popen(
+            ["termux-usb", "-r", "-e", BRIDGE, device],
+            stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)     # so Ctrl+C only hits the tool
+    try:
+        port = wait_for_port(bridge)
+        env = dict(os.environ, FAKE_TTY=port)
+        # Python handlers reset in the child, so the tool still gets Ctrl+C
+        signal.signal(signal.SIGINT, lambda *a: None)
+        cmd = [PROOT, "-b", port + ":/dev/ttyUSB0"] + args
+        try:
+            code = subprocess.call(cmd, env=env)
+        except FileNotFoundError:
+            die("cannot run " + PROOT)
+        if code:
+            print("usbserial: tool failed, bridge log is in " + LOG,
+                  file=sys.stderr)
+        return code if code >= 0 else 128 - code
+    finally:
+        try:
+            os.killpg(bridge.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        if os.path.exists(PORT_FILE):
+            os.remove(PORT_FILE)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,47 @@
+name: Build usbserial-proot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build inside Termux
+        run: |
+          mkdir out && chmod 777 out
+          docker run --rm --security-opt seccomp=unconfined \
+            -v "$PWD:/in:ro" -v "$PWD/out:/out" \
+            termux/termux-docker:aarch64 bash -c '
+              set -e
+              mkdir "$HOME/build"
+              cp /in/build.sh /in/fake_serial.c /in/bridge.py /in/usbserial "$HOME/build/"
+              cd "$HOME/build"
+              sh build.sh
+              tar czf /out/usbserial-aarch64.tar.gz usbserial usbserial-proot bridge.py
+              tar czf /out/source.tar.gz --exclude=.git --exclude="*.o" proot-src fake_serial.c build.sh
+            '
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: usbserial-aarch64
+          path: out/*.tar.gz
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/*.tar.gz \
+            --title "$GITHUB_REF_NAME" --prerelease \
+            --notes "Experimental build for 64-bit ARM Termux. CH340 adapters only."
+            
