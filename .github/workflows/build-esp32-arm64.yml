@@ -35,6 +35,18 @@ jobs:
           wrap ld "$NDK/ld.lld"
           wrap gcc-ar "$NDK/llvm-ar"
           for t in ar nm ranlib strip objcopy objdump readelf; do wrap "$t" "$NDK/llvm-$t"; done
+
+          # Build-machine g++ is GNU: drop the Clang-only flag that leaks into it
+          cat > "$W/g++" << 'EOF'
+          #!/bin/bash
+          args=()
+          for a in "$@"; do
+            [[ $a == -Qunused-arguments ]] || args+=("$a")
+          done
+          exec /usr/bin/g++ "${args[@]}"
+          EOF
+          chmod +x "$W/g++"
+
           echo "$W" >> "$GITHUB_PATH"
 
       - name: Build crosstool-NG
