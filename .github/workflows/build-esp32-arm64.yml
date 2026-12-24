@@ -1,4 +1,4 @@
-name: Build Static ARM64 ESP32 (xtensa-esp32-elf) Toolchain
+name: Build xtensa-esp-elf for Android (bionic, arm64)
 
 on:
   workflow_dispatch:
@@ -9,9 +9,10 @@ on:
         default: "esp-14.2.0_20250730"
 
 jobs:
-  build-xtensa-esp32-elf:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+  build:
+    # x86_64 runner: Google's Linux NDK only runs on x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
     steps:
       - name: Install build dependencies
         run: |
@@ -22,9 +23,23 @@ jobs:
             python3 texinfo unzip wget xz-utils bzip2 git file \
             libexpat1-dev zlib1g-dev
 
-      - name: Clone and build espressif/crosstool-NG
+      - name: Create NDK host tool wrappers
         run: |
-          git clone --depth 1 --branch "${{ github.event.inputs.ct_ng_ref || 'esp-14.2.0_20250730' }}" \
+          NDK="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          W="$HOME/ndk-wrap"
+          mkdir -p "$W"
+          wrap() { printf '#!/bin/sh\nexec %s "$@"\n' "$2" > "$W/aarch64-linux-android-$1"; chmod +x "$W/aarch64-linux-android-$1"; }
+          wrap gcc "$NDK/aarch64-linux-android24-clang"
+          wrap g++ "$NDK/aarch64-linux-android24-clang++"
+          wrap as "$NDK/aarch64-linux-android24-clang -c -x assembler"
+          wrap ld "$NDK/ld.lld"
+          wrap gcc-ar "$NDK/llvm-ar"
+          for t in ar nm ranlib strip objcopy objdump readelf; do wrap "$t" "$NDK/llvm-$t"; done
+          echo "$W" >> "$GITHUB_PATH"
+
+      - name: Build crosstool-NG
+        run: |
+          git clone --depth 1 --branch "${{ inputs.ct_ng_ref || 'esp-14.2.0_20250730' }}" \
             --recursive --shallow-submodules \
             https://github.com/espressif/crosstool-NG.git
           cd crosstool-NG
@@ -32,39 +47,46 @@ jobs:
           ./configure --enable-local
           make -j"$(nproc)"
 
-      - name: Configure static xtensa-esp-elf toolchain
+      - name: Configure Canadian cross
         run: |
           cd crosstool-NG
           ./ct-ng xtensa-esp-elf
+          sed -i -E '/CT_(CROSS|CANADIAN|HOST|EXPERIMENTAL|PREFIX_DIR|DEBUG_GDB)\b/d' .config
           cat >> .config << EOF
+          CT_EXPERIMENTAL=y
+          CT_CANADIAN=y
+          CT_HOST="aarch64-linux-android"
           CT_PREFIX_DIR="$HOME/x-tools/xtensa-esp-elf"
-          CT_WANTS_STATIC_LINK=y
           CT_CC_GCC_STATIC_LIBSTDCXX=y
           CT_CC_GCC_ENABLE_PLUGINS=y
-          CT_CC_GCC_EXTRA_CONFIG_ARRAY="--enable-plugin"
-          CT_EXTRA_LDFLAGS_FOR_HOST="-static"
-          CT_DEBUG_CT=n
+          # CT_DEBUG_GDB is not set
           EOF
           ./ct-ng olddefconfig
+          grep -E "CANADIAN|CT_HOST=|STATIC|PLUGIN" .config
 
-      - name: Build xtensa-esp-elf toolchain
+      - name: Build toolchain
         run: |
           cd crosstool-NG
-          ./ct-ng build || (tail -n 120 build.log && exit 1)
+          ./ct-ng build || (tail -n 200 build.log && exit 1)
 
-      - name: Verify static aarch64 ELFs
+      - name: Verify bionic binaries
         run: |
-          file "$HOME"/x-tools/xtensa-esp-elf/bin/*
-          file "$HOME"/x-tools/xtensa-esp-elf/xtensa-esp-elf/bin/*
-          file "$HOME"/x-tools/xtensa-esp-elf/libexec/gcc/xtensa-esp-elf/*/cc1*
+          cd "$HOME/x-tools/xtensa-esp-elf"
+          file bin/* libexec/gcc/xtensa-esp-elf/*/cc1*
+          file bin/xtensa-esp-elf-gcc | grep /system/bin/linker64
 
       - name: Package toolchain
-        run: |
-          tar -C "$HOME/x-tools" -cJf xtensa-esp-elf-aarch64-linux-static.tar.xz xtensa-esp-elf
+        run: tar -C "$HOME/x-tools" -cJf xtensa-esp-elf-android-arm64.tar.xz xtensa-esp-elf
 
-      - name: Upload artifact
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xtensa-esp-elf-android-arm64
+          path: xtensa-esp-elf-android-arm64.tar.xz
+          retention-days: 14
+
+      - name: Upload log on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: xtensa-esp-elf-aarch64-linux-static
-          path: xtensa-esp-elf-aarch64-linux-static.tar.xz
-          retention-days: 14
+          name: build-log
+          path: crosstool-NG/build.log
