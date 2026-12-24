@@ -73,8 +73,14 @@ jobs:
           CT_CC_GCC_ENABLE_PLUGINS=y
           # CT_DEBUG_GDB is not set
           EOF
+          # Android needs PIE, and non-PIE host tools fail to link with lld
+          if grep -q '^CT_CC_GCC_EXTRA_CONFIG_ARRAY=' .config; then
+            sed -i -E 's/^(CT_CC_GCC_EXTRA_CONFIG_ARRAY=".*)"$/\1 --enable-host-pie"/' .config
+          else
+            echo 'CT_CC_GCC_EXTRA_CONFIG_ARRAY="--enable-host-pie"' >> .config
+          fi
           ./ct-ng olddefconfig
-          grep -E "CANADIAN|CT_HOST=|STATIC|PLUGIN" .config
+          grep -E "CANADIAN|CT_HOST=|STATIC|PLUGIN|EXTRA_CONFIG" .config
 
       - name: Build toolchain
         run: |
