@@ -32,11 +32,12 @@ jobs:
           ./configure --enable-local
           make -j"$(nproc)"
 
-      - name: Configure static xtensa-esp32-elf toolchain
+      - name: Configure static xtensa-esp-elf toolchain
         run: |
           cd crosstool-NG
-          ./ct-ng xtensa-esp32-elf
-          cat >> .config << 'EOF'
+          ./ct-ng xtensa-esp-elf
+          cat >> .config << EOF
+          CT_PREFIX_DIR="$HOME/x-tools/xtensa-esp-elf"
           CT_STATIC_TOOLCHAIN=y
           CT_WANTS_STATIC_LINK=y
           CT_CC_GCC_STATIC_LIBSTDCXX=y
@@ -45,24 +46,24 @@ jobs:
           EOF
           ./ct-ng olddefconfig
 
-      - name: Build xtensa-esp32-elf toolchain
+      - name: Build xtensa-esp-elf toolchain
         run: |
           cd crosstool-NG
           ./ct-ng build || (tail -n 120 build.log && exit 1)
 
       - name: Verify static aarch64 ELFs
         run: |
-          file "$HOME"/x-tools/xtensa-esp32-elf/bin/*
-          file "$HOME"/x-tools/xtensa-esp32-elf/xtensa-esp32-elf/bin/*
-          file "$HOME"/x-tools/xtensa-esp32-elf/libexec/gcc/xtensa-esp32-elf/*/cc1*
+          file "$HOME"/x-tools/xtensa-esp-elf/bin/*
+          file "$HOME"/x-tools/xtensa-esp-elf/xtensa-esp-elf/bin/*
+          file "$HOME"/x-tools/xtensa-esp-elf/libexec/gcc/xtensa-esp-elf/*/cc1*
 
       - name: Package toolchain
         run: |
-          tar -C "$HOME/x-tools" -cJf xtensa-esp32-elf-aarch64-linux-static.tar.xz xtensa-esp32-elf
+          tar -C "$HOME/x-tools" -cJf xtensa-esp-elf-aarch64-linux-static.tar.xz xtensa-esp-elf
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xtensa-esp32-elf-aarch64-linux-static
-          path: xtensa-esp32-elf-aarch64-linux-static.tar.xz
+          name: xtensa-esp-elf-aarch64-linux-static
+          path: xtensa-esp-elf-aarch64-linux-static.tar.xz
           retention-days: 14
