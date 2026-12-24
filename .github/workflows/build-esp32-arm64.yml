@@ -38,9 +38,10 @@ jobs:
           ./ct-ng xtensa-esp-elf
           cat >> .config << EOF
           CT_PREFIX_DIR="$HOME/x-tools/xtensa-esp-elf"
-          CT_STATIC_TOOLCHAIN=y
           CT_WANTS_STATIC_LINK=y
           CT_CC_GCC_STATIC_LIBSTDCXX=y
+          CT_CC_GCC_ENABLE_PLUGINS=y
+          CT_CC_GCC_EXTRA_CONFIG_ARRAY="--enable-plugin"
           CT_EXTRA_LDFLAGS_FOR_HOST="-static"
           CT_DEBUG_CT=n
           EOF
