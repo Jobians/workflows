@@ -1,0 +1,86 @@
+name: Build arduino-cli (Android arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "arduino-cli tag or branch"
+        default: "master"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_API: "24"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out arduino-cli
+        uses: actions/checkout@v6
+        with:
+          repository: arduino/arduino-cli
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      # Android reports GOOS=android, so no "linux-gnu" tool flavour would match.
+      - name: Patch host detection
+        run: |
+          f=internal/arduino/cores/tools.go
+          grep -q 'runtime\.GOOS' "$f" || { echo "Patch target not found in $f"; exit 1; }
+          sed -i 's/runtime\.GOOS/hostOS()/g' "$f"
+          cat > internal/arduino/cores/host_os.go <<'EOF'
+          package cores
+
+          import "runtime"
+
+          // hostOS makes Android select the Linux tool flavours.
+          func hostOS() string {
+          	if runtime.GOOS == "android" {
+          		return "linux"
+          	}
+          	return runtime.GOOS
+          }
+          EOF
+
+      # cgo is needed so DNS lookups go through bionic's resolver.
+      - name: Build
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC="$TOOLCHAIN/aarch64-linux-android${ANDROID_API}-clang"
+          export CXX="${CC}++"
+
+          VERSION="$(git describe --tags --always)"
+          COMMIT="$(git rev-parse --short HEAD)"
+          PKG=github.com/arduino/arduino-cli/internal/version
+
+          mkdir -p dist
+          go build -trimpath -buildmode=pie \
+            -ldflags "-s -w -X $PKG.versionString=$VERSION -X $PKG.commit=$COMMIT" \
+            -o dist/arduino-cli .
+
+      - name: Verify and package
+        run: |
+          file dist/arduino-cli
+          file dist/arduino-cli | grep -q '/system/bin/linker64'
+          cp LICENSE.txt dist/
+          tar -C dist -czf arduino-cli_android_arm64.tar.gz .
+          sha256sum arduino-cli_android_arm64.tar.gz > arduino-cli_android_arm64.tar.gz.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: arduino-cli-android-arm64
+          path: arduino-cli_android_arm64.tar.gz*
+          if-no-files-found: error
