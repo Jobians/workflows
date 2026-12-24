@@ -47,6 +47,16 @@ jobs:
           EOF
           chmod +x "$W/g++"
 
+          # llvm-strip rejects the -v that crosstool-NG passes when finalizing
+          cat > "$W/aarch64-linux-android-strip" << EOF
+          #!/bin/bash
+          args=()
+          for a in "\$@"; do
+            [[ \$a == -v ]] || args+=("\$a")
+          done
+          exec "$NDK/llvm-strip" "\${args[@]}"
+          EOF
+
           echo "$W" >> "$GITHUB_PATH"
 
       - name: Build crosstool-NG
