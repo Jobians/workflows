@@ -98,6 +98,9 @@ jobs:
           else
             echo 'CT_CC_GCC_EXTRA_CONFIG_ARRAY="--enable-host-pie"' >> .config
           fi
+          # No spinner spam in CI logs
+          sed -i '/CT_LOG_PROGRESS_BAR/d' .config
+          echo '# CT_LOG_PROGRESS_BAR is not set' >> .config
           ./ct-ng olddefconfig
           grep -E "CANADIAN|CT_HOST=|STATIC|PLUGIN|EXTRA_CONFIG" .config
 
