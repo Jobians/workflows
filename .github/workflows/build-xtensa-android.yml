@@ -124,7 +124,7 @@ jobs:
           VER="${{ inputs.ct_ng_ref || 'esp-16.2.0_20261109' }}"
           VER="${VER#esp-}"
           VER="${VER//\//-}"
-          tar -C "$HOME/x-tools" -cJf "xtensa-esp-elf-$VER-aarch64-linux-android.tar.xz" xtensa-esp-elf
+          tar -C "$HOME/x-tools" --exclude=build.log.bz2 -cJf "xtensa-esp-elf-$VER-aarch64-linux-android.tar.xz" xtensa-esp-elf
 
       - uses: actions/upload-artifact@v4
         with:
