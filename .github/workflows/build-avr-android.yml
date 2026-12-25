@@ -110,7 +110,7 @@ jobs:
         run: |
           VER=$(sed -n 's/^CT_GCC_VERSION="\(.*\)"$/\1/p' crosstool-NG/.config)
           test -n "$VER"
-          tar -C "$HOME/x-tools" -cJf "avr-gcc-$VER-aarch64-linux-android.tar.xz" avr
+          tar -C "$HOME/x-tools" --exclude=build.log.bz2 -cJf "avr-gcc-$VER-aarch64-linux-android.tar.xz" avr
 
       - uses: actions/upload-artifact@v4
         with:
