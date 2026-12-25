@@ -124,12 +124,12 @@ jobs:
           VER="${{ inputs.ct_ng_ref || 'esp-16.2.0_20261109' }}"
           VER="${VER#esp-}"
           VER="${VER//\//-}"
-          tar -C "$HOME/x-tools" -cJf "xtensa-esp-elf-$VER-android-arm64.tar.xz" xtensa-esp-elf
+          tar -C "$HOME/x-tools" -cJf "xtensa-esp-elf-$VER-aarch64-linux-android.tar.xz" xtensa-esp-elf
 
       - uses: actions/upload-artifact@v4
         with:
-          name: xtensa-esp-elf-android-arm64
-          path: xtensa-esp-elf-*-android-arm64.tar.xz
+          name: xtensa-esp-elf-aarch64-linux-android
+          path: xtensa-esp-elf-*-aarch64-linux-android.tar.xz
           retention-days: 14
 
       - name: Upload log on failure
