@@ -1,4 +1,4 @@
-name: Build xtensa-esp-elf for Android (bionic, arm64) updated version
+name: Build xtensa-esp-elf for Android (bionic, arm64)
 
 on:
   workflow_dispatch:
@@ -117,12 +117,16 @@ jobs:
           if readelf -d bin/xtensa-esp-elf-gcc | grep libc++_shared; then exit 1; fi
 
       - name: Package toolchain
-        run: tar -C "$HOME/x-tools" -cJf xtensa-esp-elf-android-arm64.tar.xz xtensa-esp-elf
+        run: |
+          VER="${{ inputs.ct_ng_ref || 'esp-16.2.0_20261109' }}"
+          VER="${VER#esp-}"
+          VER="${VER//\//-}"
+          tar -C "$HOME/x-tools" -cJf "xtensa-esp-elf-$VER-android-arm64.tar.xz" xtensa-esp-elf
 
       - uses: actions/upload-artifact@v4
         with:
           name: xtensa-esp-elf-android-arm64
-          path: xtensa-esp-elf-android-arm64.tar.xz
+          path: xtensa-esp-elf-*-android-arm64.tar.xz
           retention-days: 14
 
       - name: Upload log on failure
