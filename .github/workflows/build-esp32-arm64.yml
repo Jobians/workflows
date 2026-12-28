@@ -106,7 +106,7 @@ jobs:
       - name: Package toolchain
         run: tar -C "$HOME/x-tools" -cJf xtensa-esp-elf-android-arm64.tar.xz xtensa-esp-elf
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: xtensa-esp-elf-android-arm64
           path: xtensa-esp-elf-android-arm64.tar.xz
@@ -114,7 +114,7 @@ jobs:
 
       - name: Upload log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-log
           path: crosstool-NG/build.log
