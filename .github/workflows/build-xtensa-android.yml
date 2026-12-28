@@ -126,7 +126,7 @@ jobs:
           VER="${VER//\//-}"
           tar -C "$HOME/x-tools" --exclude=build.log.bz2 -cJf "xtensa-esp-elf-$VER-aarch64-linux-android.tar.xz" xtensa-esp-elf
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: xtensa-esp-elf-aarch64-linux-android
           path: xtensa-esp-elf-*-aarch64-linux-android.tar.xz
@@ -134,7 +134,7 @@ jobs:
 
       - name: Upload log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-log
           path: crosstool-NG/build.log

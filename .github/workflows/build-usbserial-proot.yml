@@ -13,7 +13,7 @@ jobs:
   aarch64:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Build inside Termux
         run: |
@@ -30,7 +30,7 @@ jobs:
               tar czf /out/source.tar.gz --exclude=.git --exclude="*.o" proot-src fake_serial.c build.sh
             '
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: usbserial-aarch64
           path: out/*.tar.gz
