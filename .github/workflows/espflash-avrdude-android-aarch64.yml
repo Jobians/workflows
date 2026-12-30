@@ -1,4 +1,4 @@
-name: espflash + avrdude (Android aarch64)
+name: espflash + avrdude + clangd (Android aarch64)
 
 on:
   workflow_dispatch:
@@ -12,11 +12,37 @@ on:
       avrdude_ref:
         description: avrdude branch, tag or SHA (empty = default branch)
         required: false
+      clangd_ref:
+        description: llvm-project branch, tag or SHA (empty = latest release)
+        required: false
+      rebuild:
+        description: Rebuild even if this version already exists in a release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 env:
   TARGET: aarch64-linux-android
   API: "24"
   SIZE_CFLAGS: "-Os -ffunction-sections -fdata-sections"
+  REBUILD: ${{ inputs.rebuild }}
+  # Expects $ASSET; downloads it into dist/ and sets found=true if it can be reused
+  FIND_EXISTING: |
+    mkdir -p dist
+    found=false
+    if [ "$REBUILD" != "true" ]; then
+      URLS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+        --jq ".[] | select(.draft | not) | .assets[] | select(.name == \"$ASSET\") | .url")
+      URL=$(printf '%s\n' "$URLS" | head -n1)
+      if [ -n "$URL" ]; then
+        gh api -H "Accept: application/octet-stream" "$URL" > "dist/$ASSET"
+        found=true
+        echo "Reusing $ASSET"
+      fi
+    fi
+    echo "found=$found" >> "$GITHUB_OUTPUT"
 
 jobs:
   espflash:
@@ -29,10 +55,6 @@ jobs:
           repository: gudiri1/espflash
           ref: ${{ inputs.espflash_ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
       - name: Read version
         id: ver
         run: |
@@ -40,8 +62,21 @@ jobs:
           test -n "$V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "ASSET=espflash-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Look for existing build
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: eval "$FIND_EXISTING"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.existing.outputs.found != 'true'
+        with:
+          targets: aarch64-linux-android
 
       - name: Build
+        if: steps.existing.outputs.found != 'true'
         run: |
           BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/$TARGET$API-clang"
@@ -55,8 +90,7 @@ jobs:
           export CARGO_PROFILE_RELEASE_STRIP=symbols
           cargo build --release --locked --target "$TARGET" \
             -p espflash --no-default-features --features cli
-          mkdir dist
-          tar -czf "dist/espflash-$VERSION-$TARGET.tar.gz" -C "target/$TARGET/release" espflash
+          tar -czf "dist/$ASSET" -C "target/$TARGET/release" espflash
 
       - uses: actions/upload-artifact@v4
         with:
@@ -81,13 +115,22 @@ jobs:
           test -n "$V"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "ASSET=avrdude-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Look for existing build
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: eval "$FIND_EXISTING"
 
       - name: Install host tools
+        if: steps.existing.outputs.found != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf automake libtool pkg-config flex bison cmake
 
       - name: Set up cross toolchain
+        if: steps.existing.outputs.found != 'true'
         run: |
           NDK="$ANDROID_NDK_LATEST_HOME"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -104,6 +147,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build libusb and libusb-compat
+        if: steps.existing.outputs.found != 'true'
         run: |
           cd "$RUNNER_TEMP"
           git clone --depth 1 -b v1.0.29 https://github.com/libusb/libusb
@@ -122,6 +166,7 @@ jobs:
           make -j"$(nproc)" install
 
       - name: Build hidapi, libelf and libftdi1
+        if: steps.existing.outputs.found != 'true'
         run: |
           cd "$RUNNER_TEMP"
           COMMON=(
@@ -159,6 +204,7 @@ jobs:
           rm -f "$PREFIX"/lib/libftdi1.so*
 
       - name: Build avrdude
+        if: steps.existing.outputs.found != 'true'
         run: |
           cmake -S . -B build \
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
@@ -174,15 +220,96 @@ jobs:
             -DFORCE_DISABLE_PYTHON_SUPPORT=ON
           cmake --build build -j --target install
           "$STRIP" dist/avrdude/bin/avrdude
-          tar -czf "avrdude-$VERSION-$TARGET.tar.gz" -C dist avrdude
+          tar -czf "dist/$ASSET" -C dist avrdude
 
       - uses: actions/upload-artifact@v4
         with:
           name: avrdude
-          path: avrdude-*.tar.gz
+          path: dist/*.tar.gz
+
+  clangd:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Pick LLVM ref
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.clangd_ref }}
+        run: |
+          REF="${INPUT_REF:-$(gh release view --repo llvm/llvm-project --json tagName -q .tagName)}"
+          test -n "$REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        with:
+          repository: llvm/llvm-project
+          ref: ${{ steps.ref.outputs.ref }}
+
+      - name: Read version
+        id: ver
+        run: |
+          part() { sed -n "s/^ *set(LLVM_VERSION_$1 \([0-9]*\)).*/\1/p" cmake/Modules/LLVMVersion.cmake; }
+          V="$(part MAJOR).$(part MINOR).$(part PATCH)"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "ASSET=clangd-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Look for existing build
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: eval "$FIND_EXISTING"
+
+      - name: Build host table generators
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cmake -S llvm -B "$RUNNER_TEMP/host" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" \
+            -DLLVM_TARGETS_TO_BUILD=AArch64
+          cmake --build "$RUNNER_TEMP/host" --target \
+            llvm-tblgen clang-tblgen clang-tidy-confusable-chars-gen
+
+      - name: Build clangd
+        if: steps.existing.outputs.found != 'true'
+        run: |
+          cmake -S llvm -B "$RUNNER_TEMP/android" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="android-$API" \
+            -DANDROID_STL=c++_static \
+            -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DCMAKE_INSTALL_PREFIX="$PWD/dist/clangd" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections" \
+            -DLLVM_NATIVE_TOOL_DIR="$RUNNER_TEMP/host/bin" \
+            -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra" \
+            -DLLVM_TARGETS_TO_BUILD=AArch64 \
+            -DLLVM_HOST_TRIPLE="$TARGET" \
+            -DLLVM_DEFAULT_TARGET_TRIPLE="$TARGET$API" \
+            -DLLVM_ENABLE_ZLIB=OFF \
+            -DLLVM_ENABLE_ZSTD=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF \
+            -DLLVM_ENABLE_LIBEDIT=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            -DCLANG_PLUGIN_SUPPORT=OFF \
+            -DLLVM_PARALLEL_LINK_JOBS=2
+          # The resource headers (stddef.h etc.) must ship with clangd
+          cmake --build "$RUNNER_TEMP/android" --target \
+            install-clangd-stripped install-clang-resource-headers
+          tar -czf "dist/$ASSET" -C dist clangd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clangd
+          path: dist/*.tar.gz
 
   release:
-    needs: [espflash, avrdude]
+    needs: [espflash, avrdude, clangd]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -198,10 +325,11 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           ESPFLASH: ${{ needs.espflash.outputs.version }}
           AVRDUDE: ${{ needs.avrdude.outputs.version }}
+          CLANGD: ${{ needs.clangd.outputs.version }}
         run: |
           cd dist
           sha256sum *.tar.gz > SHA256SUMS
-          TAG="${INPUT_TAG:-espflash-$ESPFLASH-avrdude-$AVRDUDE-r$GITHUB_RUN_NUMBER}"
+          TAG="${INPUT_TAG:-espflash-$ESPFLASH-avrdude-$AVRDUDE-clangd-$CLANGD-r$GITHUB_RUN_NUMBER}"
           gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "espflash $ESPFLASH + avrdude $AVRDUDE (Android aarch64)" \
-            --notes "espflash $ESPFLASH and avrdude $AVRDUDE for $TARGET (API $API)"
+            --target "$GITHUB_SHA" --title "espflash $ESPFLASH + avrdude $AVRDUDE + clangd $CLANGD (Android aarch64)" \
+            --notes "espflash $ESPFLASH, avrdude $AVRDUDE and clangd $CLANGD for $TARGET (API $API)"
