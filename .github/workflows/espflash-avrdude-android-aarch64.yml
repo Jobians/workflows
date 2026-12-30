@@ -3,9 +3,6 @@ name: espflash + avrdude + clangd (Android aarch64)
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Release tag (empty = built from the versions)
-        required: false
       espflash_ref:
         description: espflash branch, tag or SHA (empty = default branch)
         required: false
@@ -16,7 +13,7 @@ on:
         description: llvm-project branch, tag or SHA (empty = latest release)
         required: false
       rebuild:
-        description: Rebuild even if this version already exists in a release
+        description: Rebuild even if this version already exists in the release
         type: boolean
         default: false
 
@@ -24,22 +21,21 @@ permissions:
   contents: read
 
 env:
+  TAG: android-tools
   TARGET: aarch64-linux-android
   API: "24"
   SIZE_CFLAGS: "-Os -ffunction-sections -fdata-sections"
   REBUILD: ${{ inputs.rebuild }}
-  # Expects $ASSET; downloads it into dist/ and sets found=true if it can be reused
+  # Expects $ASSET; sets found=true if the release already has it
   FIND_EXISTING: |
     mkdir -p dist
     found=false
     if [ "$REBUILD" != "true" ]; then
-      URLS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-        --jq ".[] | select(.draft | not) | .assets[] | select(.name == \"$ASSET\") | .url")
-      URL=$(printf '%s\n' "$URLS" | head -n1)
-      if [ -n "$URL" ]; then
-        gh api -H "Accept: application/octet-stream" "$URL" > "dist/$ASSET"
+      NAMES=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+        --json assets -q '.assets[].name' || true)
+      if grep -Fxq "$ASSET" <<< "$NAMES"; then
         found=true
-        echo "Reusing $ASSET"
+        echo "$ASSET already released, skipping"
       fi
     fi
     echo "found=$found" >> "$GITHUB_OUTPUT"
@@ -48,7 +44,7 @@ jobs:
   espflash:
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.ver.outputs.version }}
+      built: ${{ steps.existing.outputs.found != 'true' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -56,12 +52,9 @@ jobs:
           ref: ${{ inputs.espflash_ref }}
 
       - name: Read version
-        id: ver
         run: |
           V=$(sed -n 's/^version *= *"\(.*\)"/\1/p' espflash/Cargo.toml | head -1)
           test -n "$V"
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "ASSET=espflash-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
 
       - name: Look for existing build
@@ -93,6 +86,7 @@ jobs:
           tar -czf "dist/$ASSET" -C "target/$TARGET/release" espflash
 
       - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.found != 'true'
         with:
           name: espflash
           path: dist/*.tar.gz
@@ -100,7 +94,7 @@ jobs:
   avrdude:
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.ver.outputs.version }}
+      built: ${{ steps.existing.outputs.found != 'true' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -109,12 +103,9 @@ jobs:
           fetch-depth: 0
 
       - name: Read version
-        id: ver
         run: |
           V=$(sed -n 's/^project(avrdude VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           test -n "$V"
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "ASSET=avrdude-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
 
       - name: Look for existing build
@@ -223,6 +214,7 @@ jobs:
           tar -czf "dist/$ASSET" -C dist avrdude
 
       - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.found != 'true'
         with:
           name: avrdude
           path: dist/*.tar.gz
@@ -230,7 +222,7 @@ jobs:
   clangd:
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.ver.outputs.version }}
+      built: ${{ steps.existing.outputs.found != 'true' }}
     steps:
       - name: Pick LLVM ref
         id: ref
@@ -248,12 +240,10 @@ jobs:
           ref: ${{ steps.ref.outputs.ref }}
 
       - name: Read version
-        id: ver
         run: |
           part() { sed -n "s/^ *set(LLVM_VERSION_$1 \([0-9]*\)).*/\1/p" cmake/Modules/LLVMVersion.cmake; }
           V="$(part MAJOR).$(part MINOR).$(part PATCH)"
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "ASSET=clangd-$V-$TARGET.tar.gz" >> "$GITHUB_ENV"
 
       - name: Look for existing build
@@ -304,12 +294,17 @@ jobs:
           tar -czf "dist/$ASSET" -C dist clangd
 
       - uses: actions/upload-artifact@v4
+        if: steps.existing.outputs.found != 'true'
         with:
           name: clangd
           path: dist/*.tar.gz
 
   release:
     needs: [espflash, avrdude, clangd]
+    if: >-
+      needs.espflash.outputs.built == 'true' ||
+      needs.avrdude.outputs.built == 'true' ||
+      needs.clangd.outputs.built == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -322,14 +317,19 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.tag }}
-          ESPFLASH: ${{ needs.espflash.outputs.version }}
-          AVRDUDE: ${{ needs.avrdude.outputs.version }}
-          CLANGD: ${{ needs.clangd.outputs.version }}
         run: |
           cd dist
-          sha256sum *.tar.gz > SHA256SUMS
-          TAG="${INPUT_TAG:-espflash-$ESPFLASH-avrdude-$AVRDUDE-clangd-$CLANGD-r$GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "espflash $ESPFLASH + avrdude $AVRDUDE + clangd $CLANGD (Android aarch64)" \
-            --notes "espflash $ESPFLASH, avrdude $AVRDUDE and clangd $CLANGD for $TARGET (API $API)"
+          sha256sum *.tar.gz > new.sums
+          touch old.sums
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+              -p SHA256SUMS -O - > old.sums || true
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Android aarch64 tools" \
+              --notes "espflash, avrdude and clangd for $TARGET (API $API)"
+          fi
+          # New checksums replace old ones for the same file
+          awk '!seen[$2]++' new.sums old.sums > SHA256SUMS
+          gh release upload "$TAG" *.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --clobber
